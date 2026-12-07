@@ -65,21 +65,21 @@ namespace VAEInsanity
             Scribe_Deep.Look(ref labyrinthSanityEffect, "labyrinthSanityEffect");
             Scribe_Deep.Look(ref unnaturalDarknessSanityEffect, "unnaturalDarknessSanityEffect");
 
-            Scribe_Collections.Look(ref suppressingEntities, "suppressingEntities", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref killingEntities, "killingEntities", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref studyingEntities, "studyingEntities", LookMode.Def, LookMode.Deep);
+            LookEffects(ref suppressingEntities, "suppressingEntities");
+            LookEffects(ref killingEntities, "killingEntities");
+            LookEffects(ref studyingEntities, "studyingEntities");
 
-            Scribe_Collections.Look(ref disturbingInitiatorEffects, "disturbingInitiatorEffects", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref interactionEffects, "interactionEffects", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref nonDisturbingInitiatorEffects, "nonDisturbingInitiatorEffects", LookMode.Def, LookMode.Deep);
+            LookEffects(ref disturbingInitiatorEffects, "disturbingInitiatorEffects");
+            LookEffects(ref interactionEffects, "interactionEffects");
+            LookEffects(ref nonDisturbingInitiatorEffects, "nonDisturbingInitiatorEffects");
 
-            Scribe_Collections.Look(ref hediffEffects, "hediffEffects", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref usedThingsEffects, "usedThingsEffects", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref ritualEffects, "ritualEffects", LookMode.Def, LookMode.Deep);
+            LookEffects(ref hediffEffects, "hediffEffects");
+            LookEffects(ref usedThingsEffects, "usedThingsEffects");
+            LookEffects(ref ritualEffects, "ritualEffects");
 
-            Scribe_Collections.Look(ref invokerEffects, "invokerEffects", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref targetEffects, "targetEffects", LookMode.Def, LookMode.Deep);
-            Scribe_Collections.Look(ref chanterEffects, "chanterEffects", LookMode.Def, LookMode.Deep);
+            LookEffects(ref invokerEffects, "invokerEffects");
+            LookEffects(ref targetEffects, "targetEffects");
+            LookEffects(ref chanterEffects, "chanterEffects");
 
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
@@ -118,6 +118,42 @@ namespace VAEInsanity
                 unnaturalCorpseSanityEffect ??= new SanityEffect(-0.01f);
                 labyrinthSanityEffect ??= new SanityEffect(-0.01f);
                 unnaturalDarknessSanityEffect ??= new SanityEffect(-0.12f);
+            }
+        }
+
+        private static void LookEffects<T>(ref Dictionary<T, SanityEffect> effects, string label)
+            where T : Def, new()
+        {
+            // Def keys were already saved as names. Read the same XML as strings so a
+            // definition from an uninstalled mod can be skipped without Scribe errors.
+            Dictionary<string, SanityEffect> effectsByName = null;
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                effectsByName = new Dictionary<string, SanityEffect>();
+                foreach (var entry in effects)
+                {
+                    effectsByName[entry.Key.defName] = entry.Value;
+                }
+            }
+
+            Scribe_Collections.Look(ref effectsByName, label, LookMode.Value, LookMode.Deep);
+            if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                effects = new Dictionary<T, SanityEffect>();
+                if (effectsByName == null)
+                {
+                    return;
+                }
+
+                foreach (var entry in effectsByName)
+                {
+                    var defName = BackCompatibility.BackCompatibleDefName(typeof(T), entry.Key, false);
+                    var def = DefDatabase<T>.GetNamedSilentFail(defName);
+                    if (def != null && entry.Value != null)
+                    {
+                        effects[def] = entry.Value;
+                    }
+                }
             }
         }
     }

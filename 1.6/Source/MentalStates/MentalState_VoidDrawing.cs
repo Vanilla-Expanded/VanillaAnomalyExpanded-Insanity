@@ -37,11 +37,12 @@ namespace VAEInsanity
                 if (GoodCell(pos) is false)
                 {
                     pos = GenRadial.RadialCellsAround(pawn.Position, 1.5f, true)
-                    .Where(x => GoodCell(x)).FirstOrDefault();
+                        .Where(GoodCell).DefaultIfEmpty(IntVec3.Invalid).First();
                 }
-                else if (pos == default)
+                if (!pos.IsValid)
                 {
-                    pos = pawn.Position;
+                    SetNextDrawingTick();
+                    return;
                 }
                 Job voidDrawingJob = JobMaker.MakeJob(DefsOf.VAEI_VoidDrawingJob, pos);
                 pawn.jobs.StartJob(voidDrawingJob, JobCondition.InterruptForced);

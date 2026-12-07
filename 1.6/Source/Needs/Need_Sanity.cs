@@ -15,6 +15,8 @@ namespace VAEInsanity
     [HotSwappable]
     public class Need_Sanity : Need
     {
+        private const int RecentEventLimit = 10;
+        private bool pendingSanityBreak;
         public bool shouldBeVisible;
         public override bool ShowOnNeedList => shouldBeVisible;
         public List<SanityChangeRecord> records = new List<SanityChangeRecord>();
@@ -54,7 +56,7 @@ namespace VAEInsanity
                     passiveEffectsTip.AppendTagged(regex.Replace(explanation.ToString(), new MatchEvaluator(ColorizePercentage)));
                 }
 
-                var recentEvents = records.Skip(Math.Max(0, records.Count() - 10)).ToList();
+                var recentEvents = records.Skip(Math.Max(0, records.Count - RecentEventLimit)).ToList();
                 if (recentEvents.Any())
                 {
                     recentEventsTip.AppendLine("VAEI_MostRecentEvents".Translate());
@@ -122,6 +124,11 @@ namespace VAEInsanity
 
         public void GainSanity(float value, string reason = null, bool doMessage = true)
         {
+            ApplySanityChange(value, reason, doMessage, mergeWithPrevious: false);
+        }
+
+        internal void ApplySanityChange(float value, string reason, bool doMessage, bool mergeWithPrevious)
+        {
             value = PostProcess(value);
             var oldValue = CurLevel;
             CurLevel += value;
@@ -135,29 +142,61 @@ namespace VAEInsanity
                     }
                     else if (value < 0 && value <= -0.02f)
                     {
-                        Messages.Message("VAEI_SanityLossMessage".Translate(reason.UncapitalizeFirst(), CurLevel.ToStringPercent(), pawn.Named("PAWN")), pawn, MessageTypeDefOf.PositiveEvent);
+                        Messages.Message("VAEI_SanityLossMessage".Translate(reason.UncapitalizeFirst(), CurLevel.ToStringPercent(), pawn.Named("PAWN")), pawn, MessageTypeDefOf.NegativeEvent);
                     }
                 }
 
-                records.Add(new SanityChangeRecord
+                var previous = mergeWithPrevious ? records.LastOrDefault() : null;
+                if (previous != null && previous.reason == reason)
                 {
-                    ticksOccured = Find.TickManager.TicksGame,
-                    reason = reason,
-                    effect = value
-                });
+                    previous.UpdateRecord(value);
+                }
+                else
+                {
+                    records.Add(new SanityChangeRecord
+                    {
+                        ticksOccured = Find.TickManager.TicksGame,
+                        reason = reason,
+                        effect = value
+                    });
+                    TrimHistory();
+                }
             }
 
             if (pawn.Inhumanized() is false && oldValue > 0 && CurLevel <= 0)
             {
-                if (ModsConfig.IdeologyActive && pawn.Ideo.HasPrecept(PreceptDefOf.Inhumanizing_Required))
-                {
-                    pawn.mindState.mentalStateHandler.TryStartMentalState(MentalStateDefOf.HumanityBreak, "VAEI_SanityLoss".Translate());
-                }
-                else
-                {
-                    pawn.mindState.mentalStateHandler.TryStartMentalState(DefsOf.VAEI_Madness, "VAEI_SanityLoss".Translate());
-                }
+                pendingSanityBreak = true;
+                TryPendingSanityBreak();
             }
+        }
+
+        private void TrimHistory()
+        {
+            if (records.Count > RecentEventLimit)
+            {
+                records.RemoveRange(0, records.Count - RecentEventLimit);
+            }
+        }
+
+        private void TryPendingSanityBreak()
+        {
+            if (!pendingSanityBreak)
+            {
+                return;
+            }
+            if (CurLevel > 0 || pawn.Inhumanized())
+            {
+                pendingSanityBreak = false;
+                return;
+            }
+
+            // A rejected break (for example while asleep) should survive until the next
+            // need interval, even if that interval has no sanity change to apply.
+            var handler = pawn.mindState.mentalStateHandler;
+            var state = ModsConfig.IdeologyActive && pawn.Ideo?.HasPrecept(PreceptDefOf.Inhumanizing_Required) == true
+                ? MentalStateDefOf.HumanityBreak : DefsOf.VAEI_Madness;
+            pendingSanityBreak = handler.CurStateDef != state
+                && !handler.TryStartMentalState(state, "VAEI_SanityLoss".Translate());
         }
 
         public void AddEffect(ref float val, float effect, StringBuilder explanation, string message)
@@ -191,6 +230,7 @@ namespace VAEInsanity
 
         public override void NeedInterval()
         {
+            TryPendingSanityBreak();
             var valuePerDay = pawn.GetStatValue(DefsOf.VAEI_SanityGainPerDay) / 60000f;
             var valuePerInterval = valuePerDay * 150f; // Calculate value per 150 ticks
             if (valuePerInterval != 0)
@@ -206,6 +246,10 @@ namespace VAEInsanity
             {
                 var oldValue = base.CurLevel;
                 base.CurLevel = value;
+                if (base.CurLevel > 0)
+                {
+                    pendingSanityBreak = false;
+                }
                 if (value < 0.95f && shouldBeVisible is false)
                 {
                     Notify_LosingSanity();
@@ -247,12 +291,14 @@ namespace VAEInsanity
         {
             base.ExposeData();
             Scribe_Values.Look(ref shouldBeVisible, "shouldBeVisible");
+            Scribe_Values.Look(ref pendingSanityBreak, "pendingSanityBreak");
             Scribe_Collections.Look(ref records, "records", LookMode.Deep);
             Scribe_Collections.Look(ref killedShamblers, "killedShamblers", LookMode.Reference);
             Scribe_Defs.Look(ref rehumanizedTrait, "rehumanizedTrait");
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 records ??= new List<SanityChangeRecord>();
+                TrimHistory();
                 killedShamblers ??= new HashSet<Pawn>();
             }
         }

@@ -159,15 +159,7 @@ namespace VAEInsanity
         {
             if (pawn.TryGetSanity(out var need))
             {
-                var lastRecord = need?.records.LastOrDefault();
-                if (lastRecord != null && lastRecord.reason == reason)
-                {
-                    lastRecord.UpdateRecord(sanityGain);
-                }
-                else
-                {
-                    need?.GainSanity(sanityGain, reason, doMessage: false);
-                }
+                need.ApplySanityChange(sanityGain, reason, doMessage: false, mergeWithPrevious: true);
             }
         }
 
