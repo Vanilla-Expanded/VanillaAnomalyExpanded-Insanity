@@ -17,6 +17,7 @@ namespace VAEInsanity
     {
         private const int RecentEventLimit = 10;
         private bool pendingSanityBreak;
+        private double sanityRemainder;
         public bool shouldBeVisible;
         public override bool ShowOnNeedList => shouldBeVisible;
         public List<SanityChangeRecord> records = new List<SanityChangeRecord>();
@@ -129,9 +130,15 @@ namespace VAEInsanity
 
         internal void ApplySanityChange(float value, string reason, bool doMessage, bool mergeWithPrevious)
         {
-            value = PostProcess(value);
             var oldValue = CurLevel;
-            CurLevel += value;
+            // Tick-sized effects can be smaller than the spacing between float need
+            // levels. Carry the rounding error forward, even across other changes.
+            double preciseLevel = oldValue + sanityRemainder;
+            double nextLevel = Math.Max(0d, Math.Min(1d, preciseLevel + ApplySanityMultipliers(value)));
+            value = (float)(nextLevel - preciseLevel);
+            CurLevel = (float)nextLevel;
+            sanityRemainder = nextLevel - CurLevel;
+            var appliedValue = CurLevel - oldValue;
             if (reason != null)
             {
                 if (shouldBeVisible && PawnUtility.ShouldSendNotificationAbout(pawn) && doMessage)
@@ -149,7 +156,7 @@ namespace VAEInsanity
                 var previous = mergeWithPrevious ? records.LastOrDefault() : null;
                 if (previous != null && previous.reason == reason)
                 {
-                    previous.UpdateRecord(value);
+                    previous.UpdateRecord(appliedValue);
                 }
                 else
                 {
@@ -157,7 +164,7 @@ namespace VAEInsanity
                     {
                         ticksOccured = Find.TickManager.TicksGame,
                         reason = reason,
-                        effect = value
+                        effect = appliedValue
                     });
                     TrimHistory();
                 }
@@ -208,6 +215,11 @@ namespace VAEInsanity
 
         private float PostProcess(float value)
         {
+            return Math.Max(-CurLevel, Math.Min(1 - CurLevel, ApplySanityMultipliers(value)));
+        }
+
+        private float ApplySanityMultipliers(float value)
+        {
             if (value < 0)
             {
                 value *= pawn.GetStatValue(DefsOf.VAEI_SanityLossMultiplier);
@@ -216,16 +228,7 @@ namespace VAEInsanity
             {
                 value *= pawn.GetStatValue(DefsOf.VAEI_SanityGainMultiplier);
             }
-            value *= pawn.GetStatValue(DefsOf.VAEI_SanityMultiplier);
-            if (CurLevel + value > 1)
-            {
-                value = 1 - CurLevel;
-            }
-            else if (CurLevel + value < 0)
-            {
-                value = -CurLevel;
-            }
-            return value;
+            return value * pawn.GetStatValue(DefsOf.VAEI_SanityMultiplier);
         }
 
         public override void NeedInterval()
@@ -246,6 +249,7 @@ namespace VAEInsanity
             {
                 var oldValue = base.CurLevel;
                 base.CurLevel = value;
+                sanityRemainder = 0;
                 if (base.CurLevel > 0)
                 {
                     pendingSanityBreak = false;
@@ -292,6 +296,7 @@ namespace VAEInsanity
             base.ExposeData();
             Scribe_Values.Look(ref shouldBeVisible, "shouldBeVisible");
             Scribe_Values.Look(ref pendingSanityBreak, "pendingSanityBreak");
+            Scribe_Values.Look(ref sanityRemainder, "sanityRemainder");
             Scribe_Collections.Look(ref records, "records", LookMode.Deep);
             Scribe_Collections.Look(ref killedShamblers, "killedShamblers", LookMode.Reference);
             Scribe_Defs.Look(ref rehumanizedTrait, "rehumanizedTrait");
