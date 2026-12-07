@@ -136,8 +136,7 @@ namespace VAEInsanity
             double preciseLevel = oldValue + sanityRemainder;
             double nextLevel = Math.Max(0d, Math.Min(1d, preciseLevel + ApplySanityMultipliers(value)));
             value = (float)(nextLevel - preciseLevel);
-            CurLevel = (float)nextLevel;
-            sanityRemainder = nextLevel - CurLevel;
+            SetSanityLevel(nextLevel);
             var appliedValue = CurLevel - oldValue;
             if (reason != null)
             {
@@ -242,41 +241,45 @@ namespace VAEInsanity
             }
         }
 
-        public override float CurLevel 
-        {   
+        public override float CurLevel
+        {
             get => base.CurLevel;
-            set
+            set => SetSanityLevel(Math.Max(0d, Math.Min(1d, value)));
+        }
+
+        private void SetSanityLevel(double level)
+        {
+            double oldLevel = base.CurLevel + sanityRemainder;
+            base.CurLevel = (float)level;
+            sanityRemainder = level - base.CurLevel;
+            if (level > 0)
             {
-                var oldValue = base.CurLevel;
-                base.CurLevel = value;
-                sanityRemainder = 0;
-                if (base.CurLevel > 0)
+                pendingSanityBreak = false;
+            }
+            if (level < 0.95f && shouldBeVisible is false)
+            {
+                Notify_LosingSanity();
+            }
+            else if (level >= 1)
+            {
+                shouldBeVisible = false;
+                // The float meter can already display 100% while a negative remainder
+                // still puts the pawn below the rehumanization threshold.
+                if (oldLevel < 1)
                 {
-                    pendingSanityBreak = false;
-                }
-                if (value < 0.95f && shouldBeVisible is false)
-                {
-                    Notify_LosingSanity();
-                }
-                else if (value >= 1)
-                {
-                    shouldBeVisible = false;
-                    if (oldValue < 1)
+                    var inhumanized = pawn.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.Inhumanized);
+                    if (inhumanized != null)
                     {
-                        var inhumanized = pawn.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.Inhumanized);
-                        if (inhumanized != null)
-                        {
-                            pawn.needs?.mood?.thoughts?.memories.TryGainMemory(DefsOf.VAEI_Rehumanized);
-                            pawn.health.RemoveHediff(inhumanized);
-                            var rehumanizedTraits = DefDatabase<SanityEffectsDef>.AllDefs.SelectMany(x => x.rehumanizationTraits ?? new List<TraitDef>()).Distinct().ToList();
-                            rehumanizedTrait = rehumanizedTraits.Where(x => pawn.HasTrait(x) is false).RandomElement();
-                            var trait = new Trait(rehumanizedTrait);
-                            pawn.story.traits.GainTrait(trait);
-                            var traitName = trait.CurrentData.GetLabelFor(pawn);
-                            var traitDesc = trait.CurrentData.description.Formatted(pawn.Named("PAWN")).AdjustedFor(pawn).Resolve();
-                            Find.LetterStack.ReceiveLetter("VAEI_Rehumanized".Translate(pawn.Named("PAWN")), 
-                                "VAEI_RehumanizedDesc".Translate(traitName, traitDesc, pawn.Named("PAWN")), LetterDefOf.PositiveEvent, pawn);
-                        }
+                        pawn.needs?.mood?.thoughts?.memories.TryGainMemory(DefsOf.VAEI_Rehumanized);
+                        pawn.health.RemoveHediff(inhumanized);
+                        var rehumanizedTraits = DefDatabase<SanityEffectsDef>.AllDefs.SelectMany(x => x.rehumanizationTraits ?? new List<TraitDef>()).Distinct().ToList();
+                        rehumanizedTrait = rehumanizedTraits.Where(x => pawn.HasTrait(x) is false).RandomElement();
+                        var trait = new Trait(rehumanizedTrait);
+                        pawn.story.traits.GainTrait(trait);
+                        var traitName = trait.CurrentData.GetLabelFor(pawn);
+                        var traitDesc = trait.CurrentData.description.Formatted(pawn.Named("PAWN")).AdjustedFor(pawn).Resolve();
+                        Find.LetterStack.ReceiveLetter("VAEI_Rehumanized".Translate(pawn.Named("PAWN")),
+                            "VAEI_RehumanizedDesc".Translate(traitName, traitDesc, pawn.Named("PAWN")), LetterDefOf.PositiveEvent, pawn);
                     }
                 }
             }
