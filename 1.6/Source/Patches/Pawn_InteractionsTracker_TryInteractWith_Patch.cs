@@ -65,6 +65,11 @@ namespace VAEInsanity
         public static void Postfix(Pawn_InteractionsTracker __instance, bool __result, Pawn recipient,
             InteractionDef intDef)
         {
+            if (!__result)
+            {
+                return;
+            }
+
             if (VAEInsanityModSettings.interactionEffects.TryGetEffect(intDef, out var effect))
             {
                 recipient.SanityGain(effect, "VAEI_Interaction".Translate(intDef.label, __instance.pawn.Named("PAWN")));
