@@ -1,4 +1,4 @@
-﻿using RimWorld;
+using RimWorld;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,7 +17,8 @@ namespace VAEInsanity
     {
         private const int RecentEventLimit = 10;
         private bool pendingSanityBreak;
-        private double sanityRemainder;
+        private float continuousSanity;
+        private string continuousSanityReason;
         public bool shouldBeVisible;
         public override bool ShowOnNeedList => shouldBeVisible;
         public List<SanityChangeRecord> records = new List<SanityChangeRecord>();
@@ -47,7 +48,7 @@ namespace VAEInsanity
                 string ColorizePercentage(Match match)
                 {
                     var value = float.Parse(match.Value.TrimEnd('%'));
-                    return value < 0 ? match.Value.Colorize(NeedsCardUtility.MoodColorNegative) 
+                    return value < 0 ? match.Value.Colorize(NeedsCardUtility.MoodColorNegative)
                         : match.Value.Colorize(NeedsCardUtility.MoodColor);
                 }
 
@@ -125,18 +126,38 @@ namespace VAEInsanity
 
         public void GainSanity(float value, string reason = null, bool doMessage = true)
         {
+            FlushContinuousSanity();
             ApplySanityChange(value, reason, doMessage, mergeWithPrevious: false);
         }
 
-        internal void ApplySanityChange(float value, string reason, bool doMessage, bool mergeWithPrevious)
+        internal void QueueContinuousSanity(float value, string reason)
         {
+            if (continuousSanityReason != reason)
+            {
+                FlushContinuousSanity();
+                continuousSanityReason = reason;
+            }
+            continuousSanity += value;
+        }
+
+        private void FlushContinuousSanity()
+        {
+            if (continuousSanity != 0f)
+            {
+                // Apply one update per need interval so small per-tick effects are
+                // large enough to register on the float meter.
+                float value = continuousSanity;
+                string reason = continuousSanityReason;
+                continuousSanity = 0f;
+                ApplySanityChange(value, reason, doMessage: false, mergeWithPrevious: true);
+            }
+        }
+
+        private void ApplySanityChange(float value, string reason, bool doMessage, bool mergeWithPrevious)
+        {
+            value = PostProcess(value);
             var oldValue = CurLevel;
-            // Tick-sized effects can be smaller than the spacing between float need
-            // levels. Carry the rounding error forward, even across other changes.
-            double preciseLevel = oldValue + sanityRemainder;
-            double nextLevel = Math.Max(0d, Math.Min(1d, preciseLevel + ApplySanityMultipliers(value)));
-            value = (float)(nextLevel - preciseLevel);
-            SetSanityLevel(nextLevel);
+            CurLevel += value;
             var appliedValue = CurLevel - oldValue;
             if (reason != null)
             {
@@ -214,11 +235,6 @@ namespace VAEInsanity
 
         private float PostProcess(float value)
         {
-            return Math.Max(-CurLevel, Math.Min(1 - CurLevel, ApplySanityMultipliers(value)));
-        }
-
-        private float ApplySanityMultipliers(float value)
-        {
             if (value < 0)
             {
                 value *= pawn.GetStatValue(DefsOf.VAEI_SanityLossMultiplier);
@@ -227,12 +243,22 @@ namespace VAEInsanity
             {
                 value *= pawn.GetStatValue(DefsOf.VAEI_SanityGainMultiplier);
             }
-            return value * pawn.GetStatValue(DefsOf.VAEI_SanityMultiplier);
+            value *= pawn.GetStatValue(DefsOf.VAEI_SanityMultiplier);
+            if (CurLevel + value > 1)
+            {
+                value = 1 - CurLevel;
+            }
+            else if (CurLevel + value < 0)
+            {
+                value = -CurLevel;
+            }
+            return value;
         }
 
         public override void NeedInterval()
         {
             TryPendingSanityBreak();
+            FlushContinuousSanity();
             var valuePerDay = pawn.GetStatValue(DefsOf.VAEI_SanityGainPerDay) / 60000f;
             var valuePerInterval = valuePerDay * 150f; // Calculate value per 150 ticks
             if (valuePerInterval != 0)
@@ -244,42 +270,39 @@ namespace VAEInsanity
         public override float CurLevel
         {
             get => base.CurLevel;
-            set => SetSanityLevel(Math.Max(0d, Math.Min(1d, value)));
-        }
-
-        private void SetSanityLevel(double level)
-        {
-            double oldLevel = base.CurLevel + sanityRemainder;
-            base.CurLevel = (float)level;
-            sanityRemainder = level - base.CurLevel;
-            if (level > 0)
+            set
             {
-                pendingSanityBreak = false;
-            }
-            if (level < 0.95f && shouldBeVisible is false)
-            {
-                Notify_LosingSanity();
-            }
-            else if (level >= 1)
-            {
-                shouldBeVisible = false;
-                // The float meter can already display 100% while a negative remainder
-                // still puts the pawn below the rehumanization threshold.
-                if (oldLevel < 1)
+                var oldValue = base.CurLevel;
+                base.CurLevel = value;
+                continuousSanity = 0f;
+                continuousSanityReason = null;
+                if (base.CurLevel > 0)
                 {
-                    var inhumanized = pawn.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.Inhumanized);
-                    if (inhumanized != null)
+                    pendingSanityBreak = false;
+                }
+                if (value < 0.95f && shouldBeVisible is false)
+                {
+                    Notify_LosingSanity();
+                }
+                else if (value >= 1)
+                {
+                    shouldBeVisible = false;
+                    if (oldValue < 1)
                     {
-                        pawn.needs?.mood?.thoughts?.memories.TryGainMemory(DefsOf.VAEI_Rehumanized);
-                        pawn.health.RemoveHediff(inhumanized);
-                        var rehumanizedTraits = DefDatabase<SanityEffectsDef>.AllDefs.SelectMany(x => x.rehumanizationTraits ?? new List<TraitDef>()).Distinct().ToList();
-                        rehumanizedTrait = rehumanizedTraits.Where(x => pawn.HasTrait(x) is false).RandomElement();
-                        var trait = new Trait(rehumanizedTrait);
-                        pawn.story.traits.GainTrait(trait);
-                        var traitName = trait.CurrentData.GetLabelFor(pawn);
-                        var traitDesc = trait.CurrentData.description.Formatted(pawn.Named("PAWN")).AdjustedFor(pawn).Resolve();
-                        Find.LetterStack.ReceiveLetter("VAEI_Rehumanized".Translate(pawn.Named("PAWN")),
-                            "VAEI_RehumanizedDesc".Translate(traitName, traitDesc, pawn.Named("PAWN")), LetterDefOf.PositiveEvent, pawn);
+                        var inhumanized = pawn.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.Inhumanized);
+                        if (inhumanized != null)
+                        {
+                            pawn.needs?.mood?.thoughts?.memories.TryGainMemory(DefsOf.VAEI_Rehumanized);
+                            pawn.health.RemoveHediff(inhumanized);
+                            var rehumanizedTraits = DefDatabase<SanityEffectsDef>.AllDefs.SelectMany(x => x.rehumanizationTraits ?? new List<TraitDef>()).Distinct().ToList();
+                            rehumanizedTrait = rehumanizedTraits.Where(x => pawn.HasTrait(x) is false).RandomElement();
+                            var trait = new Trait(rehumanizedTrait);
+                            pawn.story.traits.GainTrait(trait);
+                            var traitName = trait.CurrentData.GetLabelFor(pawn);
+                            var traitDesc = trait.CurrentData.description.Formatted(pawn.Named("PAWN")).AdjustedFor(pawn).Resolve();
+                            Find.LetterStack.ReceiveLetter("VAEI_Rehumanized".Translate(pawn.Named("PAWN")),
+                                "VAEI_RehumanizedDesc".Translate(traitName, traitDesc, pawn.Named("PAWN")), LetterDefOf.PositiveEvent, pawn);
+                        }
                     }
                 }
             }
@@ -299,7 +322,6 @@ namespace VAEInsanity
             base.ExposeData();
             Scribe_Values.Look(ref shouldBeVisible, "shouldBeVisible");
             Scribe_Values.Look(ref pendingSanityBreak, "pendingSanityBreak");
-            Scribe_Values.Look(ref sanityRemainder, "sanityRemainder");
             Scribe_Collections.Look(ref records, "records", LookMode.Deep);
             Scribe_Collections.Look(ref killedShamblers, "killedShamblers", LookMode.Reference);
             Scribe_Defs.Look(ref rehumanizedTrait, "rehumanizedTrait");

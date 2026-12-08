@@ -159,7 +159,7 @@ namespace VAEInsanity
         {
             if (pawn.TryGetSanity(out var need))
             {
-                need.ApplySanityChange(sanityGain, reason, doMessage: false, mergeWithPrevious: true);
+                need.QueueContinuousSanity(sanityGain, reason);
             }
         }
 
